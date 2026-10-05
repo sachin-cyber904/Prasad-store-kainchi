@@ -4,6 +4,9 @@ import mongoose from 'mongoose';
 const smtpSchema = new mongoose.Schema(
   {
     _id: { type: String, default: 'smtp' },
+    provider: { type: String, enum: ['smtp', 'gmail_script'], default: 'smtp' },
+    scriptUrl: { type: String, default: '', trim: true }, // Google Apps Script web app (sends via your Gmail over HTTPS)
+    scriptSecretEnc: { type: String, default: '' },
     host: { type: String, default: '', trim: true },
     port: { type: Number, default: 587 },
     encryption: { type: String, enum: ['ssl', 'tls', 'none'], default: 'tls' },

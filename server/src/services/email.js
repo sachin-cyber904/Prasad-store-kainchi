@@ -13,16 +13,22 @@ export function resetMailCache() {
 export async function getMailConfig() {
   let doc = null;
   try { doc = await SmtpSetting.findById('smtp').lean(); } catch { /* DB not ready: use env */ }
+  if (doc?.provider === 'gmail_script' && doc.scriptUrl) {
+    return {
+      provider: 'gmail_script', scriptUrl: doc.scriptUrl, scriptSecret: decrypt(doc.scriptSecretEnc),
+      fromName: doc.fromName, from: doc.fromEmail, notifyEmail: doc.notifyEmail || env.adminNotifyEmail,
+    };
+  }
   if (doc?.host) {
     const from = doc.fromEmail ? (doc.fromName ? `"${doc.fromName.replace(/"/g, '')}" <${doc.fromEmail}>` : doc.fromEmail) : env.mailFrom;
     return {
-      host: doc.host, port: doc.port, encryption: doc.encryption,
+      provider: 'smtp', host: doc.host, port: doc.port, encryption: doc.encryption,
       user: doc.username, pass: decrypt(doc.passEnc), from,
       notifyEmail: doc.notifyEmail || env.adminNotifyEmail,
     };
   }
   return {
-    host: env.smtpHost, port: env.smtpPort, encryption: env.smtpPort === 465 ? 'ssl' : 'tls',
+    provider: 'smtp', host: env.smtpHost, port: env.smtpPort, encryption: env.smtpPort === 465 ? 'ssl' : 'tls',
     user: env.smtpUser, pass: env.smtpPass, from: env.mailFrom, notifyEmail: env.adminNotifyEmail,
   };
 }
@@ -45,9 +51,30 @@ function getTransporter(cfg) {
   return transporter;
 }
 
+// Sends through a Google Apps Script web app that calls Gmail (works on hosts that block SMTP ports)
+async function sendViaScript(cfg, to, subject, text) {
+  const res = await fetch(cfg.scriptUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // plain text avoids a CORS-style preflight on Google's side
+    body: JSON.stringify({ secret: cfg.scriptSecret, to, subject, text, fromName: cfg.fromName }),
+    redirect: 'follow',
+    signal: AbortSignal.timeout(20000),
+  });
+  const raw = await res.text();
+  let data;
+  try { data = JSON.parse(raw); } catch {
+    throw new Error('Script did not answer correctly. Redeploy it as Web app with access set to "Anyone".');
+  }
+  if (!data.ok) throw new Error(data.error || 'Script refused the request');
+}
+
 export async function sendMail(to, subject, text) {
   if (!to) return;
   const cfg = await getMailConfig();
+  if (cfg.provider === 'gmail_script') {
+    try { await sendViaScript(cfg, to, subject, text); } catch (e) { console.error('Email failed:', e.message); }
+    return;
+  }
   const t = getTransporter(cfg);
   if (!t) {
     console.log(`[email not configured] To: ${to}\nSubject: ${subject}\n${text}\n`);
@@ -63,6 +90,9 @@ export async function sendMail(to, subject, text) {
 // Used by the "Send test" button: unlike sendMail this reports the real error back to the admin
 export async function sendTestMail(to) {
   const cfg = await getMailConfig();
+  if (cfg.provider === 'gmail_script') {
+    return sendViaScript(cfg, to, 'Test email from your store', 'Great news: your email settings work. Order emails will now be sent from your Gmail.');
+  }
   const t = getTransporter(cfg);
   if (!t) throw new Error('Mail server is not set up yet. Save the settings first.');
   await t.sendMail({

@@ -129,10 +129,13 @@ export function uploadSignature(req, res) {
 // ---- Email (SMTP) settings ----
 const emailOk = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim());
 
+const SCRIPT_URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
+
 export async function getSmtp(req, res) {
   const doc = await SmtpSetting.findById('smtp').lean();
-  if (doc?.host) {
+  if (doc && (doc.host || doc.scriptUrl)) {
     return res.json({
+      provider: doc.provider || 'smtp', scriptUrl: doc.scriptUrl || '', hasScriptSecret: Boolean(doc.scriptSecretEnc),
       host: doc.host, port: doc.port, encryption: doc.encryption, username: doc.username,
       fromEmail: doc.fromEmail, fromName: doc.fromName, notifyEmail: doc.notifyEmail,
       hasPassword: Boolean(doc.passEnc), configured: true,
@@ -140,6 +143,7 @@ export async function getSmtp(req, res) {
   }
   // Nothing saved yet: show what the server currently uses from .env so the admin can see and save it
   res.json({
+    provider: 'smtp', scriptUrl: '', hasScriptSecret: false,
     host: env.smtpHost || '', port: env.smtpPort, encryption: env.smtpPort === 465 ? 'ssl' : 'tls',
     username: env.smtpUser || '', fromEmail: '', fromName: '', notifyEmail: env.adminNotifyEmail || '',
     hasPassword: Boolean(env.smtpPass), configured: false,
@@ -148,25 +152,43 @@ export async function getSmtp(req, res) {
 
 export async function saveSmtp(req, res) {
   const b = req.body || {};
-  const host = String(b.host || '').trim();
-  const port = Number(b.port);
-  const encryption = ['ssl', 'tls', 'none'].includes(b.encryption) ? b.encryption : 'tls';
-  const fromEmail = String(b.fromEmail || '').trim();
+  const provider = b.provider === 'gmail_script' ? 'gmail_script' : 'smtp';
   const notifyEmail = String(b.notifyEmail || '').trim();
-  if (!host) return res.status(400).json({ message: 'SMTP host is required' });
-  if (!(port > 0 && port < 65536)) return res.status(400).json({ message: 'Enter a valid port' });
-  if (!emailOk(fromEmail)) return res.status(400).json({ message: 'Enter a valid From email' });
   if (notifyEmail && !emailOk(notifyEmail)) return res.status(400).json({ message: 'Enter a valid notification email' });
 
   const data = {
-    host, port, encryption,
-    username: String(b.username || '').trim(),
-    fromEmail,
+    provider,
     fromName: String(b.fromName || '').trim().slice(0, 80),
     notifyEmail,
   };
-  const newPass = String(b.password || '');
-  if (newPass) data.passEnc = encrypt(newPass); // blank = keep the current password
+
+  if (provider === 'gmail_script') {
+    const scriptUrl = String(b.scriptUrl || '').trim();
+    if (!SCRIPT_URL_RE.test(scriptUrl)) {
+      return res.status(400).json({ message: 'Script URL must look like https://script.google.com/macros/s/.../exec' });
+    }
+    data.scriptUrl = scriptUrl;
+    const secret = String(b.scriptSecret || '');
+    if (secret) data.scriptSecretEnc = encrypt(secret);
+    else if (!(await SmtpSetting.exists({ _id: 'smtp', scriptSecretEnc: { $ne: '' } }))) {
+      return res.status(400).json({ message: 'Enter the secret key you put in the script' });
+    }
+  } else {
+    const host = String(b.host || '').trim();
+    const port = Number(b.port);
+    const fromEmail = String(b.fromEmail || '').trim();
+    if (!host) return res.status(400).json({ message: 'SMTP host is required' });
+    if (!(port > 0 && port < 65536)) return res.status(400).json({ message: 'Enter a valid port' });
+    if (!emailOk(fromEmail)) return res.status(400).json({ message: 'Enter a valid From email' });
+    Object.assign(data, {
+      host, port,
+      encryption: ['ssl', 'tls', 'none'].includes(b.encryption) ? b.encryption : 'tls',
+      username: String(b.username || '').trim(),
+      fromEmail,
+    });
+    const newPass = String(b.password || '');
+    if (newPass) data.passEnc = encrypt(newPass); // blank = keep the current password
+  }
 
   await SmtpSetting.findByIdAndUpdate('smtp', { $set: data }, { upsert: true, new: true, setDefaultsOnInsert: true });
   resetMailCache();
