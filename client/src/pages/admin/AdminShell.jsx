@@ -26,6 +26,7 @@ export default function AdminShell() {
           <NavLink to="/admin/dashboard" className={link}>Dashboard</NavLink>
           <NavLink to="/admin/orders" className={link}>Orders</NavLink>
           <NavLink to="/admin/products" className={link}>Products</NavLink>
+          <NavLink to="/admin/email" className={link}>Email settings</NavLink>
           <a href="/" target="_blank" rel="noreferrer" className="whitespace-nowrap rounded-lg px-4 py-2.5 text-sm font-medium text-cream/90 hover:bg-maroon-dark">View website</a>
         </nav>
 

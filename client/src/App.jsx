@@ -20,6 +20,7 @@ import AdminDashboard from './pages/admin/AdminDashboard.jsx';
 import AdminOrders from './pages/admin/AdminOrders.jsx';
 import AdminOrderDetail from './pages/admin/AdminOrderDetail.jsx';
 import AdminProducts from './pages/admin/AdminProducts.jsx';
+import AdminSmtp from './pages/admin/AdminSmtp.jsx';
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -65,6 +66,7 @@ export default function App() {
           <Route path="orders" element={<AdminOrders />} />
           <Route path="orders/:id" element={<AdminOrderDetail />} />
           <Route path="products" element={<AdminProducts />} />
+          <Route path="email" element={<AdminSmtp />} />
         </Route>
 
         <Route path="*" element={<NotFound />} />

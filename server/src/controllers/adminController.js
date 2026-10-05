@@ -5,7 +5,9 @@ import Admin from '../models/Admin.js';
 import Order, { STATUSES } from '../models/Order.js';
 import Product from '../models/Product.js';
 import { env } from '../config/env.js';
-import { mailShipped } from '../services/email.js';
+import { mailShipped, sendTestMail, resetMailCache } from '../services/email.js';
+import SmtpSetting from '../models/SmtpSetting.js';
+import { encrypt } from '../utils/secretBox.js';
 import { slugify } from '../utils/slugify.js';
 
 export async function login(req, res) {
@@ -122,4 +124,62 @@ export function uploadSignature(req, res) {
   const timestamp = Math.floor(Date.now() / 1000);
   const signature = crypto.createHash('sha1').update(`folder=${folder}&timestamp=${timestamp}${secret}`).digest('hex');
   res.json({ cloudName, apiKey, folder, timestamp, signature });
+}
+
+// ---- Email (SMTP) settings ----
+const emailOk = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim());
+
+export async function getSmtp(req, res) {
+  const doc = await SmtpSetting.findById('smtp').lean();
+  if (doc?.host) {
+    return res.json({
+      host: doc.host, port: doc.port, encryption: doc.encryption, username: doc.username,
+      fromEmail: doc.fromEmail, fromName: doc.fromName, notifyEmail: doc.notifyEmail,
+      hasPassword: Boolean(doc.passEnc), configured: true,
+    });
+  }
+  // Nothing saved yet: show what the server currently uses from .env so the admin can see and save it
+  res.json({
+    host: env.smtpHost || '', port: env.smtpPort, encryption: env.smtpPort === 465 ? 'ssl' : 'tls',
+    username: env.smtpUser || '', fromEmail: '', fromName: '', notifyEmail: env.adminNotifyEmail || '',
+    hasPassword: Boolean(env.smtpPass), configured: false,
+  });
+}
+
+export async function saveSmtp(req, res) {
+  const b = req.body || {};
+  const host = String(b.host || '').trim();
+  const port = Number(b.port);
+  const encryption = ['ssl', 'tls', 'none'].includes(b.encryption) ? b.encryption : 'tls';
+  const fromEmail = String(b.fromEmail || '').trim();
+  const notifyEmail = String(b.notifyEmail || '').trim();
+  if (!host) return res.status(400).json({ message: 'SMTP host is required' });
+  if (!(port > 0 && port < 65536)) return res.status(400).json({ message: 'Enter a valid port' });
+  if (!emailOk(fromEmail)) return res.status(400).json({ message: 'Enter a valid From email' });
+  if (notifyEmail && !emailOk(notifyEmail)) return res.status(400).json({ message: 'Enter a valid notification email' });
+
+  const data = {
+    host, port, encryption,
+    username: String(b.username || '').trim(),
+    fromEmail,
+    fromName: String(b.fromName || '').trim().slice(0, 80),
+    notifyEmail,
+  };
+  const newPass = String(b.password || '');
+  if (newPass) data.passEnc = encrypt(newPass); // blank = keep the current password
+
+  await SmtpSetting.findByIdAndUpdate('smtp', { $set: data }, { upsert: true, new: true, setDefaultsOnInsert: true });
+  resetMailCache();
+  res.json({ ok: true });
+}
+
+export async function testSmtp(req, res) {
+  const to = String(req.body?.to || '').trim();
+  if (!emailOk(to)) return res.status(400).json({ message: 'Enter a valid email to send the test to' });
+  try {
+    await sendTestMail(to);
+    res.json({ ok: true, message: `Test email sent to ${to}. Check the inbox (and spam).` });
+  } catch (e) {
+    res.status(400).json({ message: `Could not send: ${e.message}` });
+  }
 }

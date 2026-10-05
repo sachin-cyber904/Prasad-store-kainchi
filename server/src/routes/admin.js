@@ -3,7 +3,7 @@ import rateLimit from 'express-rate-limit';
 import auth from '../middleware/auth.js';
 import {
   login, listOrders, getOrder, updateOrder,
-  listAllProducts, createProduct, updateProduct, stats, uploadSignature,
+  listAllProducts, createProduct, updateProduct, stats, uploadSignature, getSmtp, saveSmtp, testSmtp,
 } from '../controllers/adminController.js';
 
 const router = Router();
@@ -24,5 +24,8 @@ router.get('/products', listAllProducts);
 router.post('/products', createProduct);
 router.put('/products/:id', updateProduct);
 router.post('/upload-signature', uploadSignature);
+router.get('/smtp', getSmtp);
+router.put('/smtp', saveSmtp);
+router.post('/smtp/test', rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, message: { message: 'Too many test emails. Try again later.' } }), testSmtp);
 
 export default router;
